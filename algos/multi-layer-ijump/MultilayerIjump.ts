@@ -1,20 +1,37 @@
 import {
-  GeneralizedAstarAutorouter,
   type ConnectionSolveResult,
+  GeneralizedAstarAutorouter,
 } from "algos/infinite-grid-ijump-astar/v2/lib/GeneralizedAstar"
 import { getDistanceToOvercomeObstacle } from "algos/infinite-grid-ijump-astar/v2/lib/getDistanceToOvercomeObstacle"
 import type {
   Direction,
+  DirectionWithCollisionInfo,
+  Node,
   Point,
   PointWithObstacleHit,
-  Node,
-  DirectionWithCollisionInfo,
 } from "algos/infinite-grid-ijump-astar/v2/lib/types"
 import {
   distAlongDir,
   manDist,
   nodeName,
 } from "algos/infinite-grid-ijump-astar/v2/lib/util"
+import type { ConnectionWithGoalAlternatives } from "autorouting-dataset/lib/solver-utils/ConnectionWithAlternatives"
+import type {
+  SimpleRouteConnection,
+  SimpleRouteJson,
+} from "autorouting-dataset/lib/solver-utils/SimpleRouteJson"
+import {
+  getAlternativeGoalBoxes,
+  getConnectionWithAlternativeGoalBoxes,
+} from "autorouting-dataset/lib/solver-utils/getAlternativeGoalBoxes"
+import type { Obstacle } from "autorouting-dataset/lib/types"
+import type { LayerRef, PCBTrace } from "circuit-json"
+import {
+  type ConnectivityMap,
+  PcbConnectivityMap,
+} from "circuit-json-to-connectivity-map"
+import { nanoid } from "nanoid"
+import { ObstacleList3d } from "./ObstacleList3d"
 import type {
   Direction3d,
   DirectionWithCollisionInfo3d,
@@ -22,23 +39,6 @@ import type {
   Point3dWithObstacleHit,
 } from "./types"
 import { dirFromAToB, getLayerIndex, indexToLayer } from "./util"
-import type {
-  SimpleRouteConnection,
-  SimpleRouteJson,
-} from "autorouting-dataset/lib/solver-utils/SimpleRouteJson"
-import { ObstacleList3d } from "./ObstacleList3d"
-import type { Obstacle } from "autorouting-dataset/lib/types"
-import {
-  PcbConnectivityMap,
-  type ConnectivityMap,
-} from "circuit-json-to-connectivity-map"
-import type { ConnectionWithGoalAlternatives } from "autorouting-dataset/lib/solver-utils/ConnectionWithAlternatives"
-import { nanoid } from "nanoid"
-import type { LayerRef, PCBTrace } from "circuit-json"
-import {
-  getAlternativeGoalBoxes,
-  getConnectionWithAlternativeGoalBoxes,
-} from "autorouting-dataset/lib/solver-utils/getAlternativeGoalBoxes"
 
 export class MultilayerIjump extends GeneralizedAstarAutorouter {
   MAX_ITERATIONS: number = 500
@@ -490,9 +490,21 @@ export class MultilayerIjump extends GeneralizedAstarAutorouter {
           }
         }
         if (travelDir.wallDistance === Infinity) {
+          // When this travel direction is wide open (no wall ahead), only
+          // travel as far as is needed to get around the obstacle we're
+          // overcoming. Previously this jumped the full `goalDistAlongTravelDir`
+          // — but that is an *unsigned* goal-axis magnitude, and in this branch
+          // the goal is never actually ahead in `travelDir` (the goal-directed
+          // case is already handled above), so the raw value sent the trace on
+          // a "wild jump" far away from the goal. Bounding it by the
+          // obstacle-overcome distance keeps the useful escape move while
+          // eliminating the wild jump.
           travelDirs3.push({
             ...travelDir,
-            travelDistance: goalDistAlongTravelDir,
+            travelDistance: Math.min(
+              goalDistAlongTravelDir,
+              overcomeDistance ?? goalDistAlongTravelDir,
+            ),
             enterMarginCost: 0,
             travelMarginCostFactor: 1,
           })
